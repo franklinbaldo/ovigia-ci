@@ -1,0 +1,88 @@
+name: First Story real evidence
+
+# Manual only. This repo is public purely to get free GitHub-hosted Actions
+# minutes; the actual code and secret live in the private ovigia-redacao repo.
+# No pull_request trigger of any kind — there is no reason for this workflow
+# to ever react to an externally-opened PR.
+on:
+  workflow_dispatch:
+    inputs:
+      observation_date:
+        description: ISO-8601 timestamp recorded in generated source concepts
+        required: true
+        type: string
+      ref:
+        description: Branch/SHA to check out in ovigia-redacao
+        required: false
+        default: routine/mvp-hourly-autopilot
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run-first-story-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ovigia-redacao
+    steps:
+      - name: Check out ovigia-redacao (private)
+        uses: actions/checkout@v4
+        with:
+          repository: franklinbaldo/ovigia-redacao
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.OVIGIA_REDACAO_PAT }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+
+      - name: Install project
+        run: uv sync --extra dev
+
+      - name: Execute canonical First Story and verify frozen baseline
+        id: first_story
+        shell: bash
+        env:
+          OBSERVATION_DATE: ${{ inputs.observation_date }}
+        run: |
+          set +e
+          mkdir -p dist/first-story-real
+
+          uv run ovigia run-first-story-real \
+            --observation-date "${OBSERVATION_DATE}" \
+            --output-dir dist/first-story-real/concepts \
+            > dist/first-story-real/result.json \
+            2> dist/first-story-real/run.stderr
+          run_status=$?
+
+          if [[ ${run_status} -eq 0 ]]; then
+            uv run python scripts/verify_first_story_baseline.py \
+              dist/first-story-real/result.json \
+              > dist/first-story-real/verification.json \
+              2> dist/first-story-real/verification.stderr
+            verify_status=$?
+          else
+            verify_status=99
+          fi
+
+          printf '{"run_status":%s,"verify_status":%s}\n' \
+            "${run_status}" "${verify_status}" \
+            > dist/first-story-real/status.json
+
+          if [[ ${run_status} -ne 0 || ${verify_status} -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Upload First Story evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-story-real-${{ github.run_id }}
+          path: dist/first-story-real/
+          if-no-files-found: error
+          retention-days: 14
